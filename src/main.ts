@@ -627,6 +627,7 @@ class Game {
    return;
   }
   if(i<0||i>=C.levels.length||(!this.debugMode&&i<TEACHING_COUNT&&i>this.save.data.unlocked))return;
+  const canSkip=this.debugMode&&i+1<this.officialLevelCount();
   this.clear('game');this.settled=false;this.model=new GameModel(i);if(debugEnabled())this.save.taint();
   this.hintLeft=1;this.eraseLeft=0;
   if(this.formal){
@@ -677,11 +678,14 @@ class Game {
    this.board=new Board(this.scene,{x:0,y:plateY+12,w:W,h:plateH-24});this.board.load(this.model.state,{w:trayW,h:trayH});
    this.board.attachBackdrop([this.garden!,tray]);
    const y=H-84;
-   this.hintButton=new Button('提示',28,y,146,62,()=>void this.hint(),false,'hint');this.scene.addChild(this.hintButton);
-   this.scene.addChild(new Button('−',208,y,76,62,()=>this.zoomView(1/1.35)));
-   this.scene.addChild(new Button('全盘',298,y,124,62,()=>{this.releasePointers();this.board!.resetView();this.syncView()}));
-   this.scene.addChild(new Button('+',436,y,76,62,()=>this.zoomView(1.35)));
-   this.eraseButton=new Button('消除',548,y,144,62,()=>this.toggleErase(),false,'erase');
+   const [[hintX,hintWidth],[outX,outWidth],[resetX,resetWidth],[inX,inWidth],[eraseX,eraseWidth]]=canSkip
+    ?[[24,130],[166,54],[232,106],[350,54],[416,130]]
+    :[[28,146],[208,76],[298,124],[436,76],[548,144]];
+   this.hintButton=new Button('提示',hintX,y,hintWidth,62,()=>void this.hint(),false,'hint');this.scene.addChild(this.hintButton);
+   this.scene.addChild(new Button('−',outX,y,outWidth,62,()=>this.zoomView(1/1.35)));
+   this.scene.addChild(new Button('全盘',resetX,y,resetWidth,62,()=>{this.releasePointers();this.board!.resetView();this.syncView()}));
+   this.scene.addChild(new Button('+',inX,y,inWidth,62,()=>this.zoomView(1.35)));
+   this.eraseButton=new Button('消除',eraseX,y,eraseWidth,62,()=>this.toggleErase(),false,'erase');
    this.eraseButton.name='button:erase';this.scene.addChild(this.eraseButton);
    this.toolNoticeBox=panel(this.overlay,62,H-300,596,106,20,THEME.white,THEME.line);
    this.toolNoticeBox.name='tool-notice';this.toolNoticeBox.zOrder=-1;this.toolNoticeBox.cacheAs='none';
@@ -704,9 +708,15 @@ class Game {
   this.guideTitle=text(this.scene,'解镯小提示',60,H-248,500,33,20,COLORS.gold,'left');
   const tips=['拖动粉色 B 镯，把缺口转向两镯之间的空心扣。','带 × 的锁杆留在原地，两只手镯各对齐自己的扣。','先解外围 B 镯，再观察留下的完整锁杆。'];
   this.message=text(this.scene,tips[i]||C.levels[i].tip,60,H-215,520,60,22,COLORS.ink,'left');
-  this.scene.addChild(new Button('重开',80,H-108,260,68,()=>this.load(i),false,'restart'));
-  this.hintButton=new Button('提示',380,H-108,260,68,()=>void this.hint(),false,'hint');
+  this.scene.addChild(new Button('重开',80,H-108,canSkip?172:260,68,()=>this.load(i),false,'restart'));
+  this.hintButton=new Button('提示',canSkip?274:380,H-108,canSkip?172:260,68,()=>void this.hint(),false,'hint');
   this.scene.addChild(this.hintButton);
+  }
+  if(canSkip){
+   const next=new Button('下一关',this.formal?558:468,H-(this.formal?84:108),this.formal?138:172,this.formal?62:68,()=>{
+    if(this.model?.index===i&&!this.modalOpen)this.load(i+1);
+   },true);
+   next.name='button:debug-next-level';this.scene.addChild(next);
   }
   this.sync();
   if(i<3&&this.save.data.tutorial<=i&&!this.save.data.records[i])this.startGuide();
