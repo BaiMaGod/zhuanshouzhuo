@@ -10,6 +10,7 @@ globalThis.location.search='?debug=1';
 await import('../dist/js/main.js?auto-hint');await new Promise(r=>setImmediate(r));
 const g=globalThis.jadeDebug.game;
 g.audio.enabled=false;
+const nextLevelButton=game=>game.scene.children.find(node=>node.name==='button:debug-next-level');
 test('automatic hint requires explicit debug=1 and is safe without Web globals',()=>{
  for(const query of ['', '?debug=0', '?debug=false', '?debug', '?other=1']){
   globalThis.location.search=query;assert.equal(debugHintEnabled(),false,query);
@@ -111,6 +112,42 @@ test('cancel and scene changes stop debug motion without changing the next board
  g.load(10,true);const next=g.hint();g.load(11,true);
  const newState=C.clone(g.model.state);await next;
  assert.deepEqual(g.model.state,newState);assert.equal(g.model.state.steps,0);assert.equal(g.busy,false);
+});
+test('Debug 局内允许直接跳关，恢复下一关存档并结束旧关代转',async()=>{
+ const first=FORMAL_INDEX;
+ g.load(first+1,true);
+ const action=g.model.hints.next(g.model.state);
+ g.model.begin();
+ g.model.turn(action.id,action.delta);
+ g.persistRun();
+ const nextState=C.clone(g.model.state);
+ const records=C.clone(g.save.data.records);
+
+ g.load(first,true);
+ const next=nextLevelButton(g);
+ assert.equal(next.label.text,'下一关');
+ const pending=g.hint();
+ assert.equal(g.busy,true);
+ next.click();
+ assert.equal(g.model.index,first+1);
+ await pending;
+ assert.deepEqual(g.model.state,nextState);
+ assert.deepEqual(g.save.data.records,records);
+ assert.equal(g.busy,false);
+ g.home();
+});
+test('Debug 跳关可以从教学进入正式关，最后一关和普通局内隐藏按钮',()=>{
+ g.load(FORMAL_INDEX-2);
+ nextLevelButton(g).click();
+ assert.equal(g.model.index,FORMAL_INDEX-1);
+ nextLevelButton(g).click();
+ assert.equal(g.model.index,FORMAL_INDEX);
+ g.load(C.levels.length-1,true);
+ assert.equal(nextLevelButton(g),undefined);
+ normal.load(FORMAL_INDEX,true);
+ assert.equal(nextLevelButton(normal),undefined);
+ g.home();
+ normal.home();
 });
 test('debug mode retains collision checks and stops a blocked action',async()=>{
  g.load(10,true);const a=g.model.hints.next(g.model.state),original=g.model.turn.bind(g.model);
