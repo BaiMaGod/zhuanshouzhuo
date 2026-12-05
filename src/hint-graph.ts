@@ -1,8 +1,12 @@
 import ImportedCore from './core.js';
+import {hintReleases} from './generated/hint-releases.js';
+import {FORMAL_INDEX} from './levels.js';
+import solutions from './solutions.js';
 import type {Action,CoreAPI,HintGraph,HintNode,HintStage,State} from './types.js';
 const C=ImportedCore as unknown as CoreAPI;
 const EPS=.6;
 type Motion={id:string;from:number;done:number};
+type VerifiedRoute={actions:readonly Action[];releases:Readonly<Record<number,readonly string[]>>};
 // Immutable DAG metadata is stored on each level, never recomputed for a hint.
 export class HintGraphRuntime {
  readonly graph:HintGraph;
@@ -12,6 +16,7 @@ export class HintGraphRuntime {
  private removed=new Set<string>();
  private rods=new Map<string,State['rods'][number]>();
  private stagesByRing=new Map<string,number[]>();
+ private verified?:VerifiedRoute;
  private cursor=0;
  constructor(index:number,state:State,savedCursor=0){
   const graph=C.levels[index].hintGraph;
@@ -31,6 +36,12 @@ export class HintGraphRuntime {
    this.advance(state);
   }else{
    this.cursor=Number.isInteger(savedCursor)?Math.max(0,Math.min(savedCursor,graph.stages.length)):0;
+   const releases=hintReleases[index-FORMAL_INDEX+1];
+   if(releases){
+    this.verified={actions:solutions[index] as Action[],releases};
+    // Older saves may have crossed an alignment without the expected releases.
+    for(let i=0;i<this.cursor;i++)if(this.missingReleases(i).length){this.cursor=i;break}
+   }
    graph.stages.forEach((stage,i)=>{
     if(!stage.releaseId)return;
     const list=this.stagesByRing.get(stage.ringId)||[];list.push(i);this.stagesByRing.set(stage.ringId,list);
@@ -41,6 +52,9 @@ export class HintGraphRuntime {
   }
  }
  get progress():number{return this.graph.kind==='stages'?this.cursor:0}
+ private missingReleases(index=this.cursor):readonly string[]{
+  return this.verified?.releases[index]?.filter(id=>!this.removed.has(id))||[];
+ }
  private goal(state:State,stage:HintStage):number{
   const rod=stage.claspId?this.rods.get(stage.claspId):null,ring=C.ring(state,stage.ringId);
   const end=rod?C.endpoints(state,rod).find(e=>e.id===stage.ringId):null;
@@ -63,6 +77,8 @@ export class HintGraphRuntime {
   }else{
    while(this.cursor<this.graph.stages.length){
     const stage=this.graph.stages[this.cursor],ring=C.ring(state,stage.ringId);
+    // Reaching the angle from the other side can leave a release pending.
+    if(this.missingReleases().length)break;
     if(stage.releaseId?this.satisfied(state,stage):!ring||ring.life==='removed'||Math.abs(C.diff(ring.a,stage.targetAngle))<=EPS)this.cursor++;
     else break;
    }
@@ -91,11 +107,12 @@ export class HintGraphRuntime {
     const prev=this.graph.stages[i];
     if(prev.ringId!==motion.id)continue;
     const ring=C.ring(state,motion.id);
-    if(ring?.life==='active'&&Math.abs(C.diff(ring.a,prev.targetAngle))>EPS)this.cursor=i;
+    // A later rotation can undo an alignment, but cannot undo a release.
+    if(!this.verified?.releases[i]?.length&&ring?.life==='active'&&Math.abs(C.diff(ring.a,prev.targetAngle))>EPS)this.cursor=i;
     break;
    }
    const goal=this.graph.stages[this.cursor];
-   if(goal?.ringId===motion.id&&this.crossed(motion.from,motion.done,goal.targetAngle))this.cursor++;
+   if(goal?.ringId===motion.id&&!this.missingReleases().length&&this.crossed(motion.from,motion.done,goal.targetAngle))this.cursor++;
   }
   this.advance(state);
  }
@@ -110,6 +127,50 @@ export class HintGraphRuntime {
   const other=C.request(C.clone(state),id,-probe);
   return !other.blocked||Math.abs(other.done)>=Math.abs(probe)-.01?(short>0?short-360:short+360):0;
  }
+ private verifiedHint(state:State,stage:HintStage,reference:Action):Action|null{
+  const missing=this.missingReleases();
+  const ring=C.ring(state,stage.ringId);
+  if(ring?.life==='active'){
+   const direction=Math.sign(reference.delta),short=C.diff(stage.targetAngle,ring.a);
+   const along=direction*C.norm(direction*(stage.targetAngle-ring.a));
+   const nearGoal=Math.abs(short)<=EPS;
+   const action={id:ring.id,rod:stage.claspId||'',targetAngle:stage.targetAngle};
+   if(Math.abs(short)>.001&&(!nearGoal||!missing.length)&&Math.abs(along)<=Math.abs(reference.delta)+EPS){
+    const probe=direction*Math.min(.5,Math.abs(along));
+    if(!C.request(C.clone(state),ring.id,probe).blocked)return {...action,delta:along};
+   }
+   // A partial or older run can place the ring beyond the waypoint. With
+   // pending releases, try the full verified direction before the short arc.
+   const directed=nearGoal&&Math.abs(along)<=EPS?along+direction*360:along;
+   const attempts=missing.length&&!nearGoal?[directed,short]:[short,directed];
+   for(const delta of new Set(attempts)){
+    if(Math.abs(delta)<.001)continue;
+    const result=C.request(C.clone(state),ring.id,delta);
+    if(!result.blocked&&Math.abs(result.done)>.001&&
+       (!missing.length||result.removed.some(id=>missing.includes(id))))return {...action,delta:result.done};
+   }
+  }
+  return missing.length?this.releaseHint(state,missing):null;
+ }
+ private releaseHint(state:State,missing:readonly string[]):Action|null{
+  const nearby=new Set(missing);
+  for(const rod of state.rods){
+   if(!C.exists(state,rod)||(!missing.includes(rod.owner||'')&&!rod.targets.some(id=>missing.includes(id))))continue;
+   if(rod.owner)nearby.add(rod.owner);
+   for(const id of rod.targets)nearby.add(id);
+  }
+  const candidates=C.candidates(state).filter(a=>nearby.has(a.id))
+   .sort((a,b)=>Math.abs(a.delta)-Math.abs(b.delta));
+  let release:Action|null=null;
+  for(const action of candidates.slice(0,12)){
+   const result=C.request(C.clone(state),action.id,action.delta);
+   if(result.blocked||!result.removed.length||Math.abs(result.done)<.001)continue;
+   const hint={...action,delta:result.done};
+   if(result.removed.some(id=>missing.includes(id)))return hint;
+   release??=hint;
+  }
+  return release;
+ }
  next(state:State):Action|null{
   this.advance(state);
   if(this.graph.kind==='dependency'){
@@ -123,6 +184,7 @@ export class HintGraphRuntime {
    return Math.abs(delta)>.001?{id,delta,rod:rod.id}:null;
   }
   const stage=this.graph.stages[this.cursor];if(!stage)return null;
+  if(this.verified)return this.verifiedHint(state,stage,this.verified.actions[this.cursor]);
   const ring=C.ring(state,stage.ringId);if(!ring||ring.life!=='active')return null;
   const goal=this.goal(state,stage),delta=this.chooseDelta(state,ring.id,goal);
   return Math.abs(delta)>.001?{id:ring.id,delta,rod:stage.claspId||'',targetAngle:goal}:null;

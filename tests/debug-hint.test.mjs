@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {installHarness} from './scene-harness.mjs';
 import {debugHintEnabled} from '../dist/js/web-shell.js';
+import {FORMAL_INDEX} from '../dist/js/levels.js';
 const h=installHarness();
 await import('../dist/js/main.js');await new Promise(r=>setImmediate(r));
 const normal=globalThis.jadeDebug.game,C=globalThis.jadeDebug.Core;
@@ -54,6 +55,54 @@ test('debug hint handles held alignment stages and teaching release',async()=>{
  assert.equal(g.model.state.steps,1);
  g.load(0);await g.hint();h.tick();
  assert.equal(g.model.cleared,true);assert.equal(g.model.state.steps,1);assert.equal(g.guide,null);
+});
+test('第145关的普通提示保留第三步方向，旧盘面可用调试提示继续',async()=>{
+ const index=FORMAL_INDEX+144;
+ const remaining=()=>g.model.state.rings.filter(r=>r.life==='active').length;
+ g.load(index,true);
+ await g.hint();
+ await g.hint();
+ assert.equal(remaining(),144);
+ const expected=g.model.hints.next(g.model.state);
+ assert.equal(expected.id,'R113');
+ assert.ok(expected.delta<0);
+ // Restore a copy of the same position with a normal-mode hint available.
+ normal.save.writeRun(index,g.model.state,1,0,g.model.hints.progress);
+ normal.load(index);
+ const before=C.clone(normal.model.state);
+ await normal.hint();
+ assert.deepEqual(normal.guide?.action,expected);
+ assert.deepEqual(normal.model.state,before);
+ normal.home();
+
+ // Recreate the old third hint's clockwise half turn, then reload its save.
+ g.model.begin();
+ for(let delta=180;delta>.001;){
+  const result=g.model.turn('R113',Math.min(delta,2.4));
+  assert.equal(result.blocked,null);
+  assert.ok(result.done>.001);
+  delta-=result.done;
+ }
+ assert.equal(remaining(),144);
+ const oldState=C.clone(g.model.state);
+ g.save.writeRun(index,oldState,1,0,2);
+ g.load(index);
+ g.model.resetHint(g.model.hints.graph.stages.length);
+ assert.equal(g.model.hints.progress,2);
+ await g.hint();
+ assert.equal(remaining(),140);
+ assert.equal(g.model.hints.next(g.model.state)?.id,'R068');
+
+ // Stopping slightly past the expected angle still requires the releases.
+ g.home();
+ g.save.writeRun(index,oldState,1,0,2);
+ g.load(index);
+ g.model.turn('R113',1.35);
+ assert.equal(remaining(),144);
+ assert.ok(g.model.hints.next(g.model.state).delta<-300);
+ await g.hint();
+ assert.equal(remaining(),140);
+ g.home();
 });
 test('cancel and scene changes stop debug motion without changing the next board',async()=>{
  g.load(10,true);const pending=g.hint();assert.equal(g.busy,true);

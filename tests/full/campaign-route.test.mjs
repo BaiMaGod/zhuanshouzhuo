@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import C from '../../dist/js/core.js';
+import {hintReleases} from '../../dist/js/generated/hint-releases.js';
 import solutions from '../../dist/js/solutions.js';
 import {FORMAL_INDEX,FORMAL_COUNT,LEGACY_FORMAL_INDEX} from '../../dist/js/levels.js';
 test('145个正式关卡的盘面与无道具旋转路线',()=>{
@@ -16,10 +17,11 @@ test('145个正式关卡的盘面与无道具旋转路线',()=>{
    if(ids.some(id=>seen.has(id)))ids.forEach(id=>seen.add(id));
   }
   if(number<=100)assert.equal(seen.size,s.rings.length,'connected '+number);
-  for(const a of solutions[index]){
+  for(const [i,a] of solutions[index].entries()){
    const result=C.request(s,a.id,a.delta);
    assert.equal(result.blocked,null,'level '+number+' '+JSON.stringify(result.blocked));
    assert.ok(Math.abs(result.done)>.001,'route action '+number+'/'+a.id);
+   if(number>100)assert.deepEqual(result.removed,hintReleases[number]?.[i]||[],'hint releases '+number+'/'+(i+1));
   }
   assert.ok(s.rings.every(r=>r.life==='removed'),'cleared '+number);
   assert.ok(s.rods.every(z=>!C.exists(s,z)));
