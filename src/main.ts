@@ -959,7 +959,7 @@ class Game {
   if(!this.debugMode&&this.formal&&this.toolLeft('hint')===0){this.offerReward('hint');return}
   if(this.guide?.action&&this.formal)return;
   this.busy=true;const token=++this.epoch;this.say('正在观察当前扣位…');if(this.hintButton)this.hintButton.label.text='观察…';this.sync(!this.formal);
-  // Formal hint = direct lookup of precomputed DAG/stage data. No Worker.
+  // Follow the stage graph and check recovery moves on a copy of the live board.
   const a=this.formal?this.model.hints?.next(this.model.state)||null:(await this.plan())?.[0]||null;
   if(token!==this.epoch)return;
   this.busy=false;if(this.hintButton)this.hintButton.label.text='提示';
