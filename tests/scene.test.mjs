@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {installHarness} from './scene-harness.mjs';
-import {LEGACY_FORMAL_INDEX} from '../dist/js/levels.js';
+import {LEGACY_FORMAL_INDEX,TEACHING_COUNT} from '../dist/js/levels.js';
 const h=installHarness();
 await import('../dist/js/main.js');
 await new Promise(r=>setImmediate(r));
@@ -28,6 +28,25 @@ test('游戏页剩余数与转动次数固定为单行居中且实时更新',()=
  g.load(10,true); // Restore the run before moving on.
  g.load(0);
  assert.match(g.status.text,/^剩余 \d+ 个  ·  已转 \d+ 次/);
+ g.home();
+});
+test('正式计时关卡的倒计时靠左，统计栏与普通关卡位置一致',()=>{
+ const statusLayout=()=>({x:g.status.x,y:g.status.y,width:g.status.width,align:g.status.align});
+ g.load(TEACHING_COUNT,true);
+ assert.equal(g.challengeLabel,null);
+ const ordinaryLayout=statusLayout();
+ g.load(TEACHING_COUNT+104,true);
+ const countdown=g.challengeLabel;
+ assert.deepEqual(statusLayout(),ordinaryLayout);
+ assert.equal(countdown.x,g.scene.children.find(n=>n.name==='button:home').x);
+ assert.equal(countdown.y,g.status.y);
+ assert.equal(countdown.align,'left');
+ const initial=countdown.text;
+ assert.match(initial,/^剩余时间 \d{2}:\d{2}$/);
+ g.challengeClock.begin(h.now);
+ g.renderChallenge(h.now+1000);
+ assert.notEqual(countdown.text,initial);
+ assert.deepEqual(statusLayout(),ordinaryLayout);
  g.home();
 });
 test('正式场景导航、点击只选中、真实手势路径与逐关解锁',()=>{
