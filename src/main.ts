@@ -650,12 +650,12 @@ class Game {
    const title=text(this.scene,levelTitle,216,26,288,64,43,COLORS.ink,'center',true);
    const sound=new Button('',528,26,76,64,()=>this.settings(true),false,this.audio.enabled?'sound':'mute');sound.name='button:sound';this.scene.addChild(sound);
    const help=new Button('',616,26,76,64,()=>this.help(),false,'help');help.name='button:help';this.scene.addChild(help);
-   // Both counters share one non-wrapping line under the level title.
+   // Keep both counters centered under the level title on timed and untimed levels.
    this.status=text(this.scene,'',90,101,540,34,23,COLORS.ink,'center');
    this.status.wordWrap=false;
    if(this.challengeClock){
-    this.status.width=388;
-    this.challengeLabel=text(this.scene,'',473,101,208,34,24,COLORS.ink,'center',true);
+    this.challengeLabel=text(this.scene,'',28,101,208,34,24,COLORS.ink,'left',true);
+    this.challengeLabel.wordWrap=false;
     this.challengeLabel.name='challenge-countdown';
    }
   }else{
