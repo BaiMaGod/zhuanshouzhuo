@@ -15,6 +15,8 @@ export interface Ghost {r:Ring;start:number;glow:Laya.Sprite|null;fiery:boolean}
 interface FlameHit {id:string;at:number;point?:Point;burst?:FlameBurst}
 interface SilkRelease {center:Point;at:number;phase:number}
 interface RingView {material:JadeName;root:Laya.Sprite;body:Laya.Sprite;halo:Laya.Sprite;focus:Laya.Sprite;label:Laya.Text;shadow:Laya.Sprite;silk:Laya.Sprite|null;silkLayers:number;fire:BurstFire|null}
+interface MountedBatch {indices:number[];shafts:Laya.Sprite;jewels:Laya.Sprite;key:string}
+const MOUNTED_BATCH_SIZE=8;
 const RELEASE_GLOW:Record<JadeName,string> = {
  amber:'252,210,72', peach:'253,179,158', celadon:'174,221,164',
  ice:'166,231,219', ivory:'255,244,207'
@@ -80,9 +82,8 @@ export class Board {
  center:Point={x:0,y:0}; screen:Point;zoom=1;fitZoom=1;bounds={w:1,h:1};turn=0;selected:string|null=null;
  lastState:State|null=null;
  showLabels=true;
- // Keep moving clasps in one Graphics batch to avoid a separate display object per clasp.
- // Rebuild only when the camera, ring poses or collision highlight changes.
- private rodsDrawKey=''; private highlightedRing:string|null=null;
+ private mountedBatches:MountedBatch[]=[];
+ private highlightedRing:string|null=null;
  // Background double-ended clasps share one Graphics batch; rebuild only when
  // clasp state or the camera changes, instead of maintaining one Sprite per rod.
  private fixedRodsDrawKey='';
@@ -107,9 +108,20 @@ export class Board {
  }
  load(s:State,traySize?:{w:number;h:number}):void{
   if(traySize)this.traySize=traySize;
-  this.lastState=null;this.rodsDrawKey='';this.highlightedRing=null;this.focusId=null;
-  this.rods.visible=false;this.rods.graphics.clear();
+  this.lastState=null;this.highlightedRing=null;this.focusId=null;
+  this.rods.visible=false;
   for(let i=this.rods.numChildren-1;i>=0;i--)this.rods.getChildAt(i).destroy(true);
+  this.mountedBatches=[];
+  const mounted=s.rods.flatMap((rod,i)=>rod.kind==='m'?[i]:[]);
+  for(let i=0;i<mounted.length;i+=MOUNTED_BATCH_SIZE){
+   const shafts=new Laya.Sprite(),jewels=new Laya.Sprite();
+   shafts.visible=jewels.visible=false;
+   shafts.mouseEnabled=jewels.mouseEnabled=false;
+   this.mountedBatches.push({indices:mounted.slice(i,i+MOUNTED_BATCH_SIZE),shafts,jewels,key:''});
+   this.rods.addChild(shafts);
+  }
+  // Mount ornaments stay above all shafts and sleeves, in original clasp order.
+  for(const batch of this.mountedBatches)this.rods.addChild(batch.jewels);
   this.fixedRods.visible=false;this.fixedRods.graphics.clear();this.fixedRodsDrawKey='';
   // The bundled LayaAir 3.4 runtime accepts only 'bitmap' and 'none' for cacheAs.
   // Keep this scene live-rendered; the legacy 'normal' value does not enable caching.
@@ -437,16 +449,40 @@ export class Board {
   this.fixedRods.visible=visibleCount>0;
   this.fixedRodsDrawKey=key;
  }
- private drawRods(s:State,g:Laya.Graphics):boolean{
-  const jewels:{p:Point;a:number}[]=[];
-  for(const z of s.rods){
-   // Background fixed rods are drawn by syncBackgroundRods in their own
-   // shared batch; this batch contains only owner-mounted rods.
-   if(z.kind==='b'||!C.exists(s,z))continue;
-   const p=C.pose(s,z),sp=this.toScreen(p.p),sq=this.toScreen(p.q),margin=12*this.zoom;
+ private syncMountedRods(s:State,now:number):void{
+  const hotId=now<this.blockUntil?this.blocked?.rod||'':'';
+  const camera=[this.zoom,this.screen.x,this.screen.y,this.turn,this.rect.x,this.rect.y,this.rect.w,this.rect.h].join('|');
+  let visible=false;
+  for(const batch of this.mountedBatches){
+   // Only the owner's pose determines the shaft geometry. A receiver can
+   // change the sleeve's alignment tint while the full fitting stays in place.
+   let key=camera;
+   for(const index of batch.indices){
+    const rod=s.rods[index];
+    if(!C.exists(s,rod)){key+='|-';continue;}
+    const owner=C.ring(s,rod.owner!)!;
+    const aligned=s.states[rod.id][0]==='aligned';
+    key+='|'+owner.x+','+owner.y+','+owner.a+','+Number(aligned)+','+Number(rod.id===hotId);
+   }
+   if(key!==batch.key){
+    this.drawRods(s,batch,hotId);
+    batch.key=key;
+   }
+   visible=visible||batch.shafts.visible;
+  }
+  this.rods.visible=visible;
+ }
+ private drawRods(s:State,batch:MountedBatch,hotId:string):void{
+  const g=batch.shafts.graphics,jewels=batch.jewels.graphics;
+  g.clear();jewels.clear();
+  const shadow=C.rot({x:1.1,y:1.8},-this.turn),margin=12*this.zoom;
+  let visible=false;
+  for(const index of batch.indices){
+   const z=s.rods[index];
+   if(!C.exists(s,z))continue;
+   const p=C.pose(s,z),sp=this.toScreen(p.p),sq=this.toScreen(p.q);
    if(Math.max(sp.x,sq.x)+margin<this.rect.x||Math.min(sp.x,sq.x)-margin>this.rect.x+this.rect.w||Math.max(sp.y,sq.y)+margin<this.rect.y||Math.min(sp.y,sq.y)-margin>this.rect.y+this.rect.h)continue;
-   const a=C.angle(p.p,p.q),hot=this.blocked?.rod===z.id&&performance.now()<this.blockUntil;
-   const shadow=C.rot({x:1.1,y:1.8},-this.turn);
+   const a=C.angle(p.p,p.q),hot=z.id===hotId;
    this.line(g,{x:p.p.x+shadow.x,y:p.p.y+shadow.y},{x:p.q.x+shadow.x,y:p.q.y+shadow.y},'rgba(46,63,51,0.25)',5.3);
    this.line(g,p.p,p.q,hot?'#c27051':'#537b6e',4.8);
    this.line(g,p.p,p.q,hot?'#e4aa7b':'#d5e9e3',2.9);
@@ -455,11 +491,12 @@ export class Board {
    // Owner-mounted clasp must remain COMPLETE while its owner ring is alive.
    // Receiver removal disables latching, not the physical receiver-end fitting.
    // Keep rendering congruent with the full rod used for collision checks.
-   C.endpoints(s,z).forEach((e,i)=>this.sleeve(g,e.p,a,s.states[z.id][i]));
-   jewels.push({p:p.p,a});
+   this.sleeve(g,p.q,a,s.states[z.id][0]);
+   this.jewel(jewels,p.p,a);
+   visible=true;
   }
-  for(const j of jewels)this.jewel(g,j.p,j.a);
-  return jewels.length>0;
+  // An emptied Graphics batch can retain its old mesh in Laya until hidden.
+  batch.shafts.visible=batch.jewels.visible=visible;
  }
  animateIdleFire(now:number):void{
   if(this.quiet)return;
@@ -530,17 +567,7 @@ export class Board {
   }
   this.highlightedRing=now<this.blockUntil?this.blockedRing:null;
   this.syncBackgroundRods(s,now);
-  const hot=now<this.blockUntil?this.blocked?.rod||'':'';
-  const key=[this.zoom,this.screen.x,this.screen.y,this.turn,hot,
-   ...s.rings.map(r=>r.id+':'+r.a+':'+r.life),
-   ...s.rods.filter(r=>r.kind==='m').map(r=>r.broken?'1':'0')].join('|');
-  if(this.rodsDrawKey!==key){
-   this.rods.graphics.clear();
-   // Laya can retain the previous mesh after a visible Graphics batch is
-   // emptied. Hide the batch as soon as it has no clasps to render.
-   this.rods.visible=this.drawRods(s,this.rods.graphics);
-   this.rodsDrawKey=key;
-  }
+  this.syncMountedRods(s,now);
   this.effects.graphics.clear();
   for(const {point,at} of this.flameFlashes){
    const t=(now-at)/240,alpha=(1-t)**2,g=this.effects.graphics;

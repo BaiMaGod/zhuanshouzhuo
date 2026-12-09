@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {installHarness} from './scene-harness.mjs';
+import {installHarness,mountedOperations} from './scene-harness.mjs';
 
 installHarness();
 await import('../dist/js/main.js');
@@ -27,11 +27,13 @@ function assertMountedComplete(board,state,where){
  const n=surviving.length;
  assert.equal(board.rods.visible,n>0,
   where+': mounted layer is visible only when it contains a surviving clasp');
- assert.equal(countOps(board.rods,'mesh'),n,
+ const ops=mountedOperations(board);
+ const count=kind=>ops.filter(op=>op[0]===kind).length;
+ assert.equal(count('mesh'),n,
   where+': precisely one ornamental mounting for every surviving rod');
- assert.equal(countOps(board.rods,'poly'),3*n,
+ assert.equal(count('poly'),3*n,
   where+': EVERY surviving rod keeps its entire receiver-end sleeve (three polygons)');
- assert.equal(countOps(board.rods,'line'),6*n,
+ assert.equal(count('line'),6*n,
   where+': each surviving rod keeps its shaft and BOTH sleeve edge lines');
  for(const z of surviving){
   // Collision geometry still includes the sleeve even if its receiver ring has gone.
@@ -120,7 +122,7 @@ test('removing EVERY bracelet in the same settle pass clears ALL lock layers and
   const cleared=removeRings(initial,initial.rings.map(r=>r.id));
   board.draw(cleared);
   assert.equal(board.rods.visible,false,'level '+(index+1)+': mounted clasp layer must hide');
-  assert.equal(board.rods.graphics.ops.length,0,'level '+(index+1)+': mounted clasp graphics must clear');
+  assert.equal(mountedOperations(board).length,0,'level '+(index+1)+': mounted clasp graphics must clear');
   for(const rod of cleared.rods.filter(z=>z.kind==='b'))
    assertBackgroundComplete(board,cleared,rod,'level '+(index+1)+' '+rod.id+' all rings removed');
  }
