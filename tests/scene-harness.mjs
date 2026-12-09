@@ -1,4 +1,5 @@
 // Node-only scene/input contract harness. It does not emulate WebGL or a browser.
+export const mountedOperations=board=>board.rods.children.flatMap(layer=>layer.graphics.ops);
 export function installHarness(){
  let now=1000,ticks=0;const frames=[],nextFrames=[];const memory=new Map;
  class Graphics{
